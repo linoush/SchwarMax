@@ -1,9 +1,9 @@
 import jax
 import jax.numpy as jnp
 from functools import partial
-from constants import *
-from utils import assign_regular_grid
-from ghmoments import gauss, H0, H1, H2, H3, H4
+from .constants import *
+from .utils import assign_regular_grid
+from .ghmoments import gauss, H0, H1, H2, H3, H4
 
 def _deriv_barred(state, acc_fn, Omega):
     """RHS of the co-rotating frame ODE.

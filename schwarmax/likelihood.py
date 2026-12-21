@@ -2,10 +2,10 @@ import jax
 import jax.numpy as jnp
 
 from functools import partial
-from utils import logMenc_logc_to_logM_logRs
-from constants import EPSILON
-from model import build_model, model_deltaChi2_jackknife
-from potentials import NFW_potential, MiyamotoNagai_potential, MiyamotoNagai_density, T3_density, T3_potential, V4_density, V4_potential
+from .utils import logMenc_logc_to_logM_logRs
+from .constants import EPSILON
+from .model import build_model, model_deltaChi2_jackknife
+from .potentials import NFW_potential, MiyamotoNagai_potential, MiyamotoNagai_density, T3_density, T3_potential, V4_density, V4_potential
 # ---- Fixed V4 bulge parameters ----
 V4_A, V4_B, V4_L, V4_GAMMA = 0.5, 0.5, 0.1, 0.0
 GAMMA_BAR = 1.0
@@ -94,7 +94,7 @@ def chi2_func(y_Rzphi, y_Rzphi_model, sigma_Rzphi,
     return -0.5 * (res_h1 + res_h2 + res_h3 + res_h4)
 
 @partial(jax.jit, static_argnames=('num_Vbin', 'Rzphi_n_tot'))
-def model_likelihood(params, dict_data, num_Vbin, Rzphi_n_tot, sigma_amplify=1.0):
+def model_likelihood(params, dict_data, num_Vbin, Rzphi_n_tot, sigma_amplify=1.0, library_seed=0):
     """
     Same as logl_angular_input but uses model_bootstrap() which marginalizes
     logL over observational noise via bootstrap resampling:
@@ -179,7 +179,7 @@ def model_likelihood(params, dict_data, num_Vbin, Rzphi_n_tot, sigma_amplify=1.0
                     params_halo_pot, params_baryon_rho, dict_data, num_Vbin,
                     Rzphi_n_tot, Rzphi_n_grid, Rzphi_lim_grid=jnp.array([[Rmin, Rmax],[zmin, zmax],[phimin, phimax]]),
                     xy_lim_grid=xy_lim_grid, xy_n_grid=xy_n_grid,
-                    nnls_maxiter=200, regularization=1.0)
+                    nnls_maxiter=200, regularization=1.0, library_seed=library_seed)
 
     weights_all = model_dict['weights']
     density_3d_model = model_dict['density_3d_model']
@@ -246,7 +246,7 @@ def model_likelihood(params, dict_data, num_Vbin, Rzphi_n_tot, sigma_amplify=1.0
 
 
 @partial(jax.jit, static_argnames=('num_Vbin', 'Rzphi_n_tot'))
-def calculate_delta_chi2(params, dict_data, num_Vbin, Rzphi_n_tot):
+def calculate_delta_chi2(params, dict_data, num_Vbin, Rzphi_n_tot, library_seed=0):
     """
     Same as logl_angular_input but uses model_bootstrap() which marginalizes
     logL over observational noise via bootstrap resampling:
@@ -332,7 +332,7 @@ def calculate_delta_chi2(params, dict_data, num_Vbin, Rzphi_n_tot):
                     Rzphi_n_tot, Rzphi_n_grid, Rzphi_lim_grid=jnp.array([[Rmin, Rmax],[zmin, zmax],[phimin, phimax]]),
                     xy_lim_grid=xy_lim_grid, xy_n_grid=xy_n_grid,
                     nnls_maxiter=200, regularization=1.0,
-                    n_groups = num_Vbin, batch_size = 25)
+                    n_groups = num_Vbin, batch_size = 25, library_seed=library_seed)
     return delta_chi2
 
 # =============================================================================
@@ -352,7 +352,7 @@ def calculate_delta_chi2(params, dict_data, num_Vbin, Rzphi_n_tot):
 # =============================================================================
 
 
-def make_mge_logL(dict_data, num_Vbin, mge, halo_fixed, grids):
+def make_mge_logL(dict_data, num_Vbin, mge, halo_fixed, grids, library_seed=0):
     """Build a jitted log-likelihood for an MGE-defined baryonic potential.
 
     Parameters
@@ -373,11 +373,11 @@ def make_mge_logL(dict_data, num_Vbin, mge, halo_fixed, grids):
     `params_baryon` -- `params_disk_rho` carries only what `build_model_acc`
     itself reads.
     """
-    import mge_model as MM
-    from model import build_model_acc
-    from CylindricalSpline import evaluate_phi, evaluate_phi_axisymmetric, get_acc
-    from potentials import NFW_acceleration
-    from deprojection import deproject_components
+    from . import mge_model as MM
+    from .model import build_model_acc
+    from .CylindricalSpline import evaluate_phi, evaluate_phi_axisymmetric, get_acc
+    from .potentials import NFW_acceleration
+    from .deprojection import deproject_components
 
     M0, S = jnp.asarray(mge['M']), jnp.asarray(mge['S'])
     P0, Q0 = jnp.asarray(mge['P']), jnp.asarray(mge['Q'])
@@ -433,7 +433,7 @@ def make_mge_logL(dict_data, num_Vbin, mge, halo_fixed, grids):
 
         res = build_model_acc(dens, pot, accf, potaxi, p_halo, p_disk,
                               dict_data, num_Vbin,
-                              sigma_frac_3d=0.05, v_sys=v_sys, **grids)
+                              sigma_frac_3d=0.05, v_sys=v_sys, library_seed=library_seed, **grids)
 
         chi2 = 0.0
         for name in ('h1', 'h2', 'h3', 'h4'):

@@ -5,7 +5,8 @@ import pickle
 from scipy.stats import qmc
 from functools import partial
 
-from constants import G, EPSILON, TWOPI
+from .constants import G, EPSILON, TWOPI
+from .seeds import library_key, library_int_seed
 
 @jax.jit
 def assign_regular_grid(positions, grid_min, grid_max, n_bins, strides):
@@ -592,7 +593,9 @@ def logMenc_logc_to_logM_logRs(logM_enc, log_c, r_enc=10.0, Delta=200., rho_crit
     return logM_sol, jnp.log10(Rs_sol)
 
 
-def load_data_bootstrap(path, filename, N_BOOTSTRAP = 100, n_samples = 5_000):
+def load_data_bootstrap(path, filename, N_BOOTSTRAP = 100, n_samples = 5_000, library_seed=0):
+    # library_seed: starting positions of library `library_seed` (see schwarmax/seeds.py); 0 = upstream.
+    # The bootstrap draws below (default_rng(42)) do not depend on it.
     with open(path + filename, 'rb') as f:
         bin_dict = pickle.load(f)
 
@@ -691,15 +694,15 @@ def load_data_bootstrap(path, filename, N_BOOTSTRAP = 100, n_samples = 5_000):
     n_samples = n_samples  # Same number as original data
     x_grid = np.linspace(0., 12., 1000)
     logP_xexp = XexpX_pdf_log(x_grid, 3)   # radial scale length [kpc]; must match get_dict_data_bootstrap in SchwarMAX/likelihoods_bar.py
-    key = jax.random.PRNGKey(10086)
+    key = library_key(10086, library_seed)
     R_samples = sample_from_logP(x_grid, logP_xexp, n_samples, key)
-    phi_samples = np.random.default_rng(42).uniform(0, 2*np.pi, size=n_samples)
+    phi_samples = np.random.default_rng(library_int_seed(42, library_seed)).uniform(0, 2*np.pi, size=n_samples)
 
     x_samples, y_samples = R_samples * np.cos(phi_samples), R_samples * np.sin(phi_samples)
 
     x_grid = np.linspace(0, 5, 1000)
     logP_exp = expX_pdf_log(x_grid, 1.2)   # vertical scale height [kpc]; must match get_dict_data_bootstrap in SchwarMAX/likelihoods_bar.py
-    key = jax.random.PRNGKey(10010)
+    key = library_key(10010, library_seed)
     z_samples = sample_from_logP(x_grid, logP_exp, n_samples, key)
     w0 = np.array([
         x_samples,

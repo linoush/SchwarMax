@@ -4,13 +4,14 @@ import jax.numpy as jnp
 import jax.scipy as jsp
 from functools import partial
 
-from utils import (makeRotationMatrix, get_rotation_curve, estimate_orbital_timescale,
+from .utils import (makeRotationMatrix, get_rotation_curve, estimate_orbital_timescale,
                    axisymmetrize_potential)
-from constants import EPSILON
-from integrates import _integrate_adaptive_batch_chunked_vmap, _integrate_adaptive_withtraj_batch_vmap
-from nnls import solve_nnls_admm_bootstrap, solve_nnls_admm
-from jeans import get_w0_new, get_w0_new_improved
-from ghmoments import h_to_V_sigma, h_to_V_sigma_GH
+from .constants import EPSILON
+from .seeds import library_key
+from .integrates import _integrate_adaptive_batch_chunked_vmap, _integrate_adaptive_withtraj_batch_vmap
+from .nnls import solve_nnls_admm_bootstrap, solve_nnls_admm
+from .jeans import get_w0_new, get_w0_new_improved
+from .ghmoments import h_to_V_sigma, h_to_V_sigma_GH
 
 @jax.jit
 def compute_model_single(
@@ -130,7 +131,7 @@ def build_model(density_func, potential_func,
                 params_halo_pot, params_disk_rho, dict_data, num_Vbin,
                 Rzphi_n_tot=360, Rzphi_n_grid = jnp.array([10,6,6]), Rzphi_lim_grid = jnp.array([[0,10.],[-3,3],[-jnp.pi, jnp.pi]]),
                 xy_lim_grid = jnp.array([[-10.,10.],[-3.,3.]]), xy_n_grid = jnp.array([60,40]),
-                nnls_maxiter=200, regularization = 1.0
+                nnls_maxiter=200, regularization = 1.0, library_seed=0,
                 ):
 
     w0 = dict_data['w0']
@@ -167,7 +168,8 @@ def build_model(density_func, potential_func,
 
     #=========================================== GET initial condition ===================================================
 
-    key1, key2, key3 = jax.random.PRNGKey(42), jax.random.PRNGKey(109), jax.random.PRNGKey(2026)
+    key1, key2, key3 = (library_key(42, library_seed), library_key(109, library_seed),
+                        library_key(2026, library_seed))
     w0_new = get_w0_new(w0, key1, key2, key3, n_particles,
                         params_baryon, params_halo_pot, potential_func, density_func)
 
@@ -183,7 +185,7 @@ def build_model(density_func, potential_func,
     )
 
     n_realizations = 4
-    key = jax.random.PRNGKey(911)
+    key = library_key(911, library_seed)
     keys = jax.random.split(key, 6)
     d_scale = 0.1 * jnp.ones(_R.shape)
     v_scale = 0.1 * _Vc
@@ -351,7 +353,7 @@ def model_deltaChi2_jackknife(density_func, potential_func, chi2_func,
                 Rzphi_n_tot=360, Rzphi_n_grid = jnp.array([10,6,6]), Rzphi_lim_grid = jnp.array([[0,10.],[-3,3],[-jnp.pi, jnp.pi]]),
                 xy_lim_grid = jnp.array([[-10.,10.],[-3.,3.]]), xy_n_grid = jnp.array([60,40]),
                 nnls_maxiter=200, regularization = 1.0,
-                n_groups=100, batch_size=50,
+                n_groups=100, batch_size=50, library_seed=0,
                 ):
     """Delete-d jackknife with a user-supplied chi^2 function.
 
@@ -408,7 +410,8 @@ def model_deltaChi2_jackknife(density_func, potential_func, chi2_func,
 
     #=========================================== GET initial condition ===================================================
 
-    key1, key2, key3 = jax.random.PRNGKey(42), jax.random.PRNGKey(109), jax.random.PRNGKey(2026)
+    key1, key2, key3 = (library_key(42, library_seed), library_key(109, library_seed),
+                        library_key(2026, library_seed))
     w0_new = get_w0_new(w0, key1, key2, key3, n_particles,
                         params_baryon, params_halo_pot, potential_func, density_func)
 
@@ -424,7 +427,7 @@ def model_deltaChi2_jackknife(density_func, potential_func, chi2_func,
     )
 
     n_realizations = 4
-    key = jax.random.PRNGKey(911)
+    key = library_key(911, library_seed)
     keys = jax.random.split(key, 6)
     d_scale = 0.1 * jnp.ones(_R.shape)
     v_scale = 0.1 * _Vc
@@ -666,7 +669,7 @@ def get_model_with_orbit(density_func, potential_func,
                         params_halo_pot, params_disk_rho, dict_data, num_Vbin,
                         Rzphi_n_tot=360, Rzphi_n_grid = jnp.array([10,6,6]), Rzphi_lim_grid = jnp.array([[0,10.],[-3,3],[-jnp.pi, jnp.pi]]),
                         xy_lim_grid = jnp.array([[-10.,10.],[-3.,3.]]), xy_n_grid = jnp.array([60,40]),
-                        nnls_maxiter=200, regularization = 1.0,
+                        nnls_maxiter=200, regularization = 1.0, library_seed=0,
                         ):
     """
     Same forward model as `build_model`, but the integrator also stores
@@ -736,7 +739,8 @@ def get_model_with_orbit(density_func, potential_func,
 
     #=========================================== GET initial condition ===================================================
 
-    key1, key2, key3 = jax.random.PRNGKey(42), jax.random.PRNGKey(109), jax.random.PRNGKey(2026)
+    key1, key2, key3 = (library_key(42, library_seed), library_key(109, library_seed),
+                        library_key(2026, library_seed))
     w0_new = get_w0_new(w0, key1, key2, key3, n_particles,
                         params_baryon, params_halo_pot, potential_func, density_func)
 
@@ -752,7 +756,7 @@ def get_model_with_orbit(density_func, potential_func,
     # particle keeps the y_traj tensor small enough to fit in memory for
     # typical n_particles ~ 5000, N_max = 5000.
     n_realizations = 1
-    key = jax.random.PRNGKey(911)
+    key = library_key(911, library_seed)
     keys = jax.random.split(key, 6)
     d_scale = 0.1 * jnp.ones(_R.shape)
     v_scale = 0.1 * _Vc
@@ -918,7 +922,7 @@ def build_model_acc(density_func, potential_func, acceleration_func, potential_f
                 jeans_z_int_max=5.0, sigma_frac_3d=0.02, v_sys=0.0,
                 Rzphi_n_tot=360, Rzphi_n_grid = jnp.array([10,6,6]), Rzphi_lim_grid = jnp.array([[0,10.],[-3,3],[-jnp.pi, jnp.pi]]),
                 xy_lim_grid = jnp.array([[-10.,10.],[-3.,3.]]), xy_n_grid = jnp.array([60,40]),
-                nnls_maxiter=200, regularization = 1.0
+                nnls_maxiter=200, regularization = 1.0, library_seed=0,
                 ):
     """build_model_acc: variant of build_model() taking an explicit `acceleration_func`.
 
@@ -976,9 +980,10 @@ def build_model_acc(density_func, potential_func, acceleration_func, potential_f
 
     #=========================================== GET initial condition ===================================================
 
-    key1, key2, key3 = jax.random.PRNGKey(42), jax.random.PRNGKey(109), jax.random.PRNGKey(2026)
-    # Clockwise seeding (Lz<0) paired with -Omega_bar below: the bar co-rotates with
-    # the stars.  An apparent rotation of either sign on the sky comes from alpha.
+    key1, key2, key3 = (library_key(42, library_seed), library_key(109, library_seed),
+                        library_key(2026, library_seed))
+    # Anticlockwise seeding (Lz>0, get_w0_new_improved) paired with +Omega_bar in the integrator below:
+    # the bar co-rotates with the stars.  (The v1 path, build_model, uses the clockwise/-Omega_bar mirror.)
     w0_new = get_w0_new_improved(w0, key1, key2, key3, n_particles,
                                  params_baryon, params_halo_pot, potential_func_axi, density_func,
                                  z_int_max=jeans_z_int_max)
@@ -995,7 +1000,7 @@ def build_model_acc(density_func, potential_func, acceleration_func, potential_f
     )
 
     n_realizations = 4
-    key = jax.random.PRNGKey(911)
+    key = library_key(911, library_seed)
     keys = jax.random.split(key, 6)
     d_scale = 0.1 * jnp.ones(_R.shape)
     v_scale = 0.1 * _Vc
@@ -1173,7 +1178,7 @@ def model_deltaChi2_jackknife_acc(density_func, potential_func, acceleration_fun
                 Rzphi_n_tot=360, Rzphi_n_grid = jnp.array([10,6,6]), Rzphi_lim_grid = jnp.array([[0,10.],[-3,3],[-jnp.pi, jnp.pi]]),
                 xy_lim_grid = jnp.array([[-10.,10.],[-3.,3.]]), xy_n_grid = jnp.array([60,40]),
                 nnls_maxiter=200, regularization = 1.0,
-                n_groups=100, batch_size=50,
+                n_groups=100, batch_size=50, library_seed=0,
                 ):
     """model_deltaChi2_jackknife_acc: variant of model_deltaChi2_jackknife() taking an explicit `acceleration_func`.
 
@@ -1247,7 +1252,8 @@ def model_deltaChi2_jackknife_acc(density_func, potential_func, acceleration_fun
 
     #=========================================== GET initial condition ===================================================
 
-    key1, key2, key3 = jax.random.PRNGKey(42), jax.random.PRNGKey(109), jax.random.PRNGKey(2026)
+    key1, key2, key3 = (library_key(42, library_seed), library_key(109, library_seed),
+                        library_key(2026, library_seed))
     # Improved Jeans seeder: the m=0 average required by the axisymmetric Jeans equations
     # is taken inside get_w0_new_improved, so the FULL potential is passed here.
     w0_new = get_w0_new_improved(w0, key1, key2, key3, n_particles,
@@ -1266,7 +1272,7 @@ def model_deltaChi2_jackknife_acc(density_func, potential_func, acceleration_fun
     )
 
     n_realizations = 4
-    key = jax.random.PRNGKey(911)
+    key = library_key(911, library_seed)
     keys = jax.random.split(key, 6)
     d_scale = 0.1 * jnp.ones(_R.shape)
     v_scale = 0.1 * _Vc
@@ -1515,7 +1521,7 @@ def get_model_with_orbit_acc(density_func, potential_func, acceleration_func, po
                 jeans_z_int_max=5.0,
                         Rzphi_n_tot=360, Rzphi_n_grid = jnp.array([10,6,6]), Rzphi_lim_grid = jnp.array([[0,10.],[-3,3],[-jnp.pi, jnp.pi]]),
                         xy_lim_grid = jnp.array([[-10.,10.],[-3.,3.]]), xy_n_grid = jnp.array([60,40]),
-                        nnls_maxiter=200, regularization = 1.0,
+                        nnls_maxiter=200, regularization = 1.0, library_seed=0,
                         ):
     """get_model_with_orbit_acc: variant of get_model_with_orbit() taking an explicit `acceleration_func`.
 
@@ -1602,7 +1608,8 @@ def get_model_with_orbit_acc(density_func, potential_func, acceleration_func, po
 
     #=========================================== GET initial condition ===================================================
 
-    key1, key2, key3 = jax.random.PRNGKey(42), jax.random.PRNGKey(109), jax.random.PRNGKey(2026)
+    key1, key2, key3 = (library_key(42, library_seed), library_key(109, library_seed),
+                        library_key(2026, library_seed))
     # Improved Jeans seeder: the m=0 average required by the axisymmetric Jeans equations
     # is taken inside get_w0_new_improved, so the FULL potential is passed here.
     w0_new = get_w0_new_improved(w0, key1, key2, key3, n_particles,
@@ -1621,7 +1628,7 @@ def get_model_with_orbit_acc(density_func, potential_func, acceleration_func, po
     # particle keeps the y_traj tensor small enough to fit in memory for
     # typical n_particles ~ 5000, N_max = 5000.
     n_realizations = 1
-    key = jax.random.PRNGKey(911)
+    key = library_key(911, library_seed)
     keys = jax.random.split(key, 6)
     d_scale = 0.1 * jnp.ones(_R.shape)
     v_scale = 0.1 * _Vc

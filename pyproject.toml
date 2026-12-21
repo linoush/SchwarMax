@@ -1,0 +1,23 @@
+# Fork packaging (branch mw-dr4). Upstream has no packaging; the modules were moved into schwarmax/ and the
+# repository root keeps one shim per module so the upstream flat imports (`from model import build_model`) still
+# work. Install into the GPU environment with:  pip install --no-deps -e .
+# (--no-deps: jax[cuda] and the rest come from the conda environment, see accreted_gaia_dr4/ENVIRONMENT.md.)
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "schwarmax"
+version = "0.0.0+mwdr4"
+description = "SchwarMAX: GPU Schwarzschild orbit-superposition modelling in JAX (fork for Gaia DR4 Milky Way models)"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = ["jax", "numpy", "scipy", "astropy"]
+
+[tool.setuptools]
+packages = ["schwarmax"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: builds a small orbit library on the CPU (about a minute each)"]

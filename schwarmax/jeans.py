@@ -3,7 +3,7 @@ import jax
 import jax.numpy as jnp
 import jax.scipy as jsp
 import numpy as np
-from utils import (getCartesianFromCylindrical_clockwise,
+from .utils import (getCartesianFromCylindrical_clockwise,
                    getCartesianFromCylindrical_anticlockwise,
                    axisymmetrize_potential)
 from functools import partial
@@ -110,13 +110,13 @@ def get_w0_new(w0, key1, key2, key3, n_particles,
 # d(nu sigR^2)/dR is now the EXACT autodiff derivative rather than a central
 # difference, which removes the step-size choice entirely.
 #
-# Rotation sense: the Jeans equations give the MAGNITUDE v_rot >= 0.  The sense is
-# fixed by the single package-wide convention -- clockwise seeding (Lz < 0) paired
-# with -Omega_bar in the integrator, as in get_w0_new().  An apparent rotation of
-# either sign on the sky is obtained from the viewing angle alpha (the sky position
-# angle when LOS = z): alpha -> alpha + 180 flips the observed sense and leaves the
-# projected density unchanged.  Verified equivalent to machine precision, so no
-# separate rotation-sign switch is needed.
+# Rotation sense: the Jeans equations give the MAGNITUDE v_rot >= 0.  The sense is set
+# by the seeder and must match the sign of Omega_bar in the integrator:
+#   get_w0_new()          (v1, build_model*):     clockwise (Lz < 0)     with -Omega_bar;
+#   get_w0_new_improved() (v2, build_model_acc*): anticlockwise (Lz > 0) with +Omega_bar.
+# The two are NOT interchangeable after the rotating-frame integration (see the docstring
+# of get_w0_new_improved).  [Fork note: the upstream comment here described the clockwise
+# convention as package-wide, which contradicted get_w0_new_improved.]
 #
 # The original get_jeans_moments() / get_w0_new() are left untouched.
 # ============================================================================

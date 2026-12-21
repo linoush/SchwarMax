@@ -1,8 +1,8 @@
 import jax
 import jax.numpy as jnp
-from utils import get_mat
-from constants import G, EPSILON
-from dehnen_bar import T0_potential, T0_density, T1_potential, T1_density, T2_potential, T2_density, T3_potential, T3_density, T4_potential, T4_density, V0_potential, V0_density, V1_potential, V1_density, V2_potential, V2_density, V3_potential, V3_density, V4_potential, V4_density
+from .utils import get_mat
+from .constants import G, EPSILON
+from .dehnen_bar import T0_potential, T0_density, T1_potential, T1_density, T2_potential, T2_density, T3_potential, T3_density, T4_potential, T4_density, V0_potential, V0_density, V1_potential, V1_density, V2_potential, V2_density, V3_potential, V3_density, V4_potential, V4_density
 
 # ---------- helpers ----------
 @jax.jit

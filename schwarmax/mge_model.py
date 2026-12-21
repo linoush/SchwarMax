@@ -11,7 +11,7 @@ Pieces:
   build_model_mge(...)        -> deproject -> closures -> call build_model
 """
 import numpy as np, jax, jax.numpy as jnp
-from constants import G as Gc   # schwarmax G (kpc^2/Gyr^2 units) -- MUST match build_model
+from .constants import G as Gc   # schwarmax G (kpc^2/Gyr^2 units) -- MUST match build_model
 _u,_w = np.polynomial.legendre.leggauss(64); U=jnp.asarray(0.5*(_u+1)); W=jnp.asarray(0.5*_w)
 
 # ---------------- deprojection (numpy; runs once per parameter set) ----------------
@@ -67,7 +67,7 @@ def mge_potential(x,y,z, M,S,P,Q):
 # are reused unchanged), but the grid nodes are filled by the EXACT 1-D quadrature mge_potential
 # instead of the Poisson solve.  ~5x faster to build and exact (fixes CylSpline's inner-region error).
 def get_phi_m_exact(M, S, P, Q, NR, NZ, Rmin, Rmax, Zmin, Zmax, Mmax, Nphi):
-    from CylindricalSpline import _Rz_rescale_forward, jax_precompute_splines
+    from .CylindricalSpline import _Rz_rescale_forward, jax_precompute_splines
     Marr = jnp.arange(0, Mmax + 1)
     R = jnp.geomspace(jnp.maximum(Rmin, 1e-3), Rmax, NR)
     Zpos = jnp.geomspace(jnp.maximum(Zmin, 1e-3), Zmax, NZ)
@@ -151,7 +151,7 @@ def make_mge_funcs(sigma_x, p, q, mass,
     * Build this ONCE per parameter set, outside the MCMC step: the callables are static
       arguments of build_model_acc, so a fresh closure per sample forces a recompile.
     """
-    from CylindricalSpline import evaluate_phi, get_acc
+    from .CylindricalSpline import evaluate_phi, get_acc
 
     sigma_x = jnp.asarray(sigma_x); p = jnp.asarray(p)
     q = jnp.asarray(q);             mass = jnp.asarray(mass)

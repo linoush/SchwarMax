@@ -2,8 +2,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pickle
-from constants import *
-from CubicSpline import *
+from .constants import *
+from .CubicSpline import *
 from functools import partial
 
 @jax.jit

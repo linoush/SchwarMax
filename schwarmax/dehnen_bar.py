@@ -14,7 +14,7 @@ import jax
 import jax.numpy as jnp
 from functools import partial
 
-from constants import G
+from .constants import G
 
 # ============================================================================
 # Model type indices:

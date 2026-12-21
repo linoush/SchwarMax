@@ -24,6 +24,28 @@ This code accompanies the paper:
 
 ---
 
+## Fork changes (branch `mw-dr4`, for Gaia DR4 Milky Way models)
+
+This fork of [Hanyuan0908/SchwarMax](https://github.com/Hanyuan0908/SchwarMax) adapts the code to
+3D Milky Way kinematics. Changes so far (none alters any number the upstream code computes):
+
+- **Package layout.** The modules moved to `schwarmax/` and import each other relatively;
+  `pyproject.toml` makes it installable (`pip install --no-deps -e .`). Each upstream module name
+  keeps a shim at the repository root, so `from model import build_model` (the notebooks, the
+  NGC 4371 scripts) still works and returns the very same module object.
+- **`library_seed`.** Upstream hard-codes every random seed of the orbit library: the starting
+  positions in `utils.load_data_bootstrap` and the Jeans velocities and jittered copies in
+  `build_model*`, `get_model_with_orbit*` and `model_deltaChi2_jackknife*`. All of these, and
+  `likelihood.model_likelihood`, `calculate_delta_chi2` and `make_mge_logL`, now take
+  `library_seed=0`; seed `s` shifts every library seed by `100_003 * s` (`schwarmax/seeds.py`).
+  `library_seed=0` is upstream exactly. The bootstrap draws of the data do not depend on it.
+  It may be traced inside `jit`, so a new library needs no recompilation.
+- **Comments.** Two comments described the v1 rotation convention (clockwise seeding, −Ω_bar) as
+  the v2 one; v2 (`build_model_acc*`, `get_w0_new_improved`) seeds anticlockwise with +Ω_bar.
+- **Tests** in `tests/` (`python -m pytest`; CPU by default). `-m "not slow"` runs in seconds; the
+  slow tests build 500-orbit libraries and compare the v1 example likelihood with values recorded
+  on the unmodified upstream commit `12671cf`.
+
 ## What the method does
 
 SchwarMAX follows the classic Schwarzschild recipe (see §2 of Vasiliev & Valluri
@@ -52,8 +74,10 @@ bar pattern speed (to ≲10%) across a range of viewing angles.
 
 ## Repository layout
 
-The package modules live at the repository root. Put the repo root on your
-`sys.path` and import directly (e.g. `from model import build_model`).
+The package modules live in `schwarmax/` (fork change, see "Fork changes" above);
+the file names in the table are those inside `schwarmax/`. Either install the package and
+import `schwarmax.model`, or, as upstream, put the repo root on your `sys.path` and import
+directly (e.g. `from model import build_model`): a shim at the root returns the same module.
 
 | File | Purpose |
 |------|---------|
