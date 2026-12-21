@@ -68,6 +68,13 @@ This fork of [Hanyuan0908/SchwarMax](https://github.com/Hanyuan0908/SchwarMax) a
   analytic potentials and is unaffected (`tests/test_spline_c2.py`). In float32, build the tables
   from values already rounded to float32, or the rounding of the values (~ulp(|Φ|)) brings the
   jumps back.
+- **DOP853 integrator option (2026-12-21).** The adaptive integrators and their batch wrappers take
+  a static `method`: `"bs23"` (upstream, Bogacki–Shampine 2(3), 3 force evaluations per step) or
+  `"dop853"` (Hairer's 8(5,3) Dormand–Prince pair exactly as SciPy's `solve_ivp(method="DOP853")`:
+  SciPy's coefficient tables, error norm and step-size rules; 12 force evaluations per step). On
+  Milky Way thin-disk orbits over 100 periods, DOP853 at rtol 1e-6 loses 0.2% of the vertical
+  amplitude against 2% (BS23 rtol 1e-5) and 17% (BS23 rtol 1e-4), for ~2× the force evaluations
+  of BS23 at rtol 1e-5. `tests/test_integrator_dop853.py` checks it against SciPy step by step.
 - **Tests** in `tests/` (`python -m pytest`; CPU by default). `-m "not slow"` runs in seconds; the
   slow tests build 500-orbit libraries and compare the v1 example likelihood with values recorded
   on the unmodified upstream commit `12671cf`.

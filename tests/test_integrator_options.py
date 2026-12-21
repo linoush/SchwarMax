@@ -44,7 +44,7 @@ def run_single(w, N_max, T_total, chunk=100, ej_tol=0.1, stop=False):
     return _integrate_adaptive_chunked_vmap(
         w, acc, pot_j, N_max, T, T / 100, OMEGA, 1e-7, 1e-4, 1e-5, 0.3, *DUMMY, GRID["Rzphi_minmax"],
         jnp.array([[-1., 1.], [-1., 1.]]), GRID["nRzphi"], jnp.array([1, 1]), 360, jnp.zeros(1), jnp.ones(1),
-        jnp.eye(3), chunk, ej_tol, stop)
+        jnp.eye(3), chunk, ej_tol, stop, "bs23")
 
 
 def test_defaults_are_upstream():
@@ -93,7 +93,7 @@ def test_withtraj_frozen_after_T_total():
     r = _integrate_adaptive_withtraj_vmap(
         w, acc, pot_j, 3000, T, T / 100, OMEGA, 1e-7, 1e-4, 1e-5, 0.3, *DUMMY, GRID["Rzphi_minmax"],
         jnp.array([[-1., 1.], [-1., 1.]]), GRID["nRzphi"], jnp.array([1, 1]), 360, jnp.zeros(1), jnp.ones(1),
-        jnp.eye(3), 0.1, True)
+        jnp.eye(3), 0.1, True, "bs23")
     traj, t = np.asarray(r[10]), np.asarray(r[11])
     np.testing.assert_allclose(t[:, -1], 2.0, rtol=2e-5)
     k = np.argmax(t >= 2.0 * (1 - 1e-6), axis=1)
