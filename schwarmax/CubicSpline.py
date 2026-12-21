@@ -55,6 +55,9 @@ def jax_compute_second_derivatives(x, y):
 def jax_precompute_splines(grid, values):
     """
     Precompute second derivatives for cubic splines along each dimension.
+
+    Returns (M_x, M_y, M_xy). Fork change (2026-12-21): upstream returned (M_x, M_y); M_xy is the cross table
+    needed for the C^2 tensor-product evaluation (pass it as M_xy to cubic_spline_evaluate*).
     """
     nx, ny = values.shape
 
@@ -94,12 +97,23 @@ def jax_precompute_splines(grid, values):
     #         grid[1], values[i, :]
     #     )
 
-    return M_x, M_y
+    # Fork fix (2026-12-21): cross table M_xy = second derivatives along x of M_y (same 1D spline operator as M_x).
+    # With it, cubic_spline_evaluate* interpolate M_y along x as a cubic spline instead of linearly, which makes
+    # the interpolant the tensor-product bicubic spline: C^2 in each variable, so its gradient is continuous.
+    # Upstream (linear M_y in x) is continuous in value only; its gradient jumps at every grid line.
+    M_xy = jnp.zeros((nx, ny))
+
+    def compute_deriv_loop_xy(i, M_xy):
+        M_xy = M_xy.at[:, i].set(jax_compute_second_derivatives(grid[0], M_y[:, i]))
+        return M_xy
+    M_xy = jax.lax.fori_loop(0, ny, compute_deriv_loop_xy, M_xy)
+
+    return M_x, M_y, M_xy
 
 
 
 @jax.jit
-def cubic_spline_evaluate(xi, grid, values, M_x, M_y, fill_value=jnp.nan):
+def cubic_spline_evaluate(xi, grid, values, M_x, M_y, M_xy=None, fill_value=jnp.nan):
     
     """
     Evaluate interpolator at given points using separable bicubic interpolation.
@@ -182,9 +196,13 @@ def cubic_spline_evaluate(xi, grid, values, M_x, M_y, fill_value=jnp.nan):
     My01 = M_y[i_x, i_y + 1]
     My11 = M_y[i_x + 1, i_y + 1]
     
-    # Interpolate M_y along x at both y values
+    # Interpolate M_y along x at both y values: cubic with M_xy (fork fix, C^2), or linear (upstream, M_xy=None)
     My_x0 = (1 - t_x) * My00 + t_x * My10
     My_x1 = (1 - t_x) * My01 + t_x * My11
+    if M_xy is not None:
+        My_x0 = My_x0 + (((1 - t_x)**3 - (1 - t_x)) * M_xy[i_x, i_y] + (t_x**3 - t_x) * M_xy[i_x + 1, i_y]) * h_x**2 / 6.0
+        My_x1 = My_x1 + (((1 - t_x)**3 - (1 - t_x)) * M_xy[i_x, i_y + 1]
+                         + (t_x**3 - t_x) * M_xy[i_x + 1, i_y + 1]) * h_x**2 / 6.0
     
     # Now interpolate along y using the interpolated values and M's
     result = (1 - t_y) * f_x0 + t_y * f_x1 + \
@@ -199,7 +217,7 @@ def cubic_spline_evaluate(xi, grid, values, M_x, M_y, fill_value=jnp.nan):
 
 
 @jax.jit
-def cubic_spline_evaluate_with_derivs(xi, grid, values, M_x, M_y, fill_value=jnp.nan):
+def cubic_spline_evaluate_with_derivs(xi, grid, values, M_x, M_y, M_xy=None, fill_value=jnp.nan):
     """
     Evaluate separable bicubic interpolation and its first derivatives.
 
@@ -274,6 +292,13 @@ def cubic_spline_evaluate_with_derivs(xi, grid, values, M_x, M_y, fill_value=jnp
     My_x1 = one_minus_tx * My01 + t_x * My11
     dMy_x0_dtx = My10 - My00
     dMy_x1_dtx = My11 - My01
+    if M_xy is not None:   # fork fix: cubic interpolation of M_y along x (see jax_precompute_splines)
+        Mxy00, Mxy10 = M_xy[i_x, i_y], M_xy[i_x + 1, i_y]
+        Mxy01, Mxy11 = M_xy[i_x, i_y + 1], M_xy[i_x + 1, i_y + 1]
+        My_x0 = My_x0 + ((one_minus_tx**3 - one_minus_tx) * Mxy00 + (t_x**3 - t_x) * Mxy10) * h_x**2 / 6.0
+        My_x1 = My_x1 + ((one_minus_tx**3 - one_minus_tx) * Mxy01 + (t_x**3 - t_x) * Mxy11) * h_x**2 / 6.0
+        dMy_x0_dtx = dMy_x0_dtx + ((-3.0 * one_minus_tx**2 + 1.0) * Mxy00 + (3.0 * t_x**2 - 1.0) * Mxy10) * h_x**2 / 6.0
+        dMy_x1_dtx = dMy_x1_dtx + ((-3.0 * one_minus_tx**2 + 1.0) * Mxy01 + (3.0 * t_x**2 - 1.0) * Mxy11) * h_x**2 / 6.0
 
     value = (
         one_minus_ty * f_x0 + t_y * f_x1
@@ -288,8 +313,16 @@ def cubic_spline_evaluate_with_derivs(xi, grid, values, M_x, M_y, fill_value=jnp
     dvalue_dx = dvalue_dtx / h_x
 
     # d value / d t_y, then chain with d t_y / d y = 1 / h_y
+    # Fork change (2026-12-21): f_x1 - f_x0 is formed from the differences of the tabulated values (exact in floating
+    # point for neighbouring nodes) instead of subtracting the two interpolated rows. Algebraically identical; in
+    # float32 the subtraction of two O(|Phi|) numbers lost ~ulp(Phi)/h_y in the y-derivative and made it jump at the
+    # y nodes by ~1e-4 of the force (measured), because the rounding pattern changes from cell to cell.
+    df_x_dy = (
+        one_minus_tx * (z01 - z00) + t_x * (z11 - z10)
+        + ((one_minus_tx**3 - one_minus_tx) * (Mx01 - Mx00) + (t_x**3 - t_x) * (Mx11 - Mx10)) * h_x**2 / 6.0
+    )
     dvalue_dty = (
-        (f_x1 - f_x0)
+        df_x_dy
         + ((-3.0 * one_minus_ty**2 + 1.0) * My_x0 + (3.0 * t_y**2 - 1.0) * My_x1) * h_y**2 / 6.0
     )
     dvalue_dy = dvalue_dty / h_y

@@ -85,20 +85,25 @@ def compute_rho_m(R, z, M, phi, rho_fn, params):
     return rho_m
 
 @jax.jit
-def jax_rho_m_eval(m, R, z, Rgrid, Zgrid, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R0):
+def jax_rho_m_eval(m, R, z, Rgrid, Zgrid, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R0,
+                   Mxy_real=None, Mxy_img=None):
     real_values = rho_real[m]
     imag_values = rho_img[m]
     M_x_real = Mx_real[m]
     M_y_real = My_real[m]
     M_x_imag = Mx_img[m]
     M_y_imag = My_img[m]
+    M_xy_real = None if Mxy_real is None else Mxy_real[m]
+    M_xy_imag = None if Mxy_img is None else Mxy_img[m]
 
     shape = R.shape
     _R, _z = _Rz_rescale_forward(R, jnp.abs(z), R0)
     pts = jnp.column_stack((_R.ravel(), _z.ravel()))
 
-    real_part = cubic_spline_evaluate(pts, (Rgrid, Zgrid), real_values, M_x_real, M_y_real, fill_value=0.0).reshape(shape)
-    imag_part = cubic_spline_evaluate(pts, (Rgrid, Zgrid), imag_values, M_x_imag, M_y_imag, fill_value=0.0).reshape(shape)
+    real_part = cubic_spline_evaluate(pts, (Rgrid, Zgrid), real_values, M_x_real, M_y_real, M_xy_real,
+                                      fill_value=0.0).reshape(shape)
+    imag_part = cubic_spline_evaluate(pts, (Rgrid, Zgrid), imag_values, M_x_imag, M_y_imag, M_xy_imag,
+                                      fill_value=0.0).reshape(shape)
 
     return real_part + 1j * imag_part
 
@@ -245,8 +250,10 @@ def _Rz_rescale_inverse(R_tilde, z_tilde, R0):
     return R, z
 
 @jax.jit
-def m_wrapper(m, R0, z0, Rp, zp, R, Z_nonneg, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R_scale, Jmap, W2D):
-    rho_grid = jax_rho_m_eval(m.astype(int), Rp, zp, R, Z_nonneg, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R_scale)
+def m_wrapper(m, R0, z0, Rp, zp, R, Z_nonneg, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R_scale, Jmap, W2D,
+              Mxy_real=None, Mxy_img=None):
+    rho_grid = jax_rho_m_eval(m.astype(int), Rp, zp, R, Z_nonneg, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R_scale,
+                              Mxy_real, Mxy_img)
 
     return jax.vmap(R_wrapper, in_axes=(None, 0, None, None, None, None, None, None))(m, R0, z0, Rp, zp, rho_grid, Jmap, W2D)
 
@@ -293,15 +300,19 @@ def get_phi_m(rho_fn, params, NR, NZ, Rmin, Rmax, Zmin, Zmax, Mmax, Nphi, N_int)
     My_real = jnp.zeros((len(M), len(R), len(Z_nonneg)))
     Mx_img = jnp.zeros((len(M), len(R), len(Z_nonneg)))
     My_img = jnp.zeros((len(M), len(R), len(Z_nonneg)))
+    Mxy_real = jnp.zeros((len(M), len(R), len(Z_nonneg)))
+    Mxy_img = jnp.zeros((len(M), len(R), len(Z_nonneg)))
     for m in M.astype(int):
         rho_real = rho_real.at[m].set(rho_m[m].real)
-        M_x, M_y = jax_precompute_splines((_R, _z), rho_m[m].real)
+        M_x, M_y, M_xy = jax_precompute_splines((_R, _z), rho_m[m].real)
         Mx_real = Mx_real.at[m].set(M_x)
         My_real = My_real.at[m].set(M_y)
+        Mxy_real = Mxy_real.at[m].set(M_xy)
         rho_img = rho_img.at[m].set(rho_m[m].imag)
-        M_x, M_y = jax_precompute_splines((_R, _z), rho_m[m].imag)
+        M_x, M_y, M_xy = jax_precompute_splines((_R, _z), rho_m[m].imag)
         Mx_img = Mx_img.at[m].set(M_x)
         My_img = My_img.at[m].set(M_y)
+        Mxy_img = Mxy_img.at[m].set(M_xy)
 
     base  = np.maximum(9, np.sqrt(np.maximum(16, N_int)).astype(int)).astype(int)
     base += np.abs(base % 2 - 1).astype(int)  # make it odd
@@ -317,8 +328,10 @@ def get_phi_m(rho_fn, params, NR, NZ, Rmin, Rmax, Zmin, Zmax, Mmax, Nphi, N_int)
     Rp, zp, Jmap = _xieta_to_Rz_jacobian(XI, ETA, jnp.array([R[1], Rmax, Z_nonneg[1], Zmax])) 
     W2D = jnp.einsum('i,j->ij', wxi, weta)
 
-    phi_m = jax.vmap(m_wrapper, in_axes=(0, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None)) \
-                (M.astype(int), R, Z_nonneg, Rp, zp, _R, _z, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R0, Jmap, W2D)
+    phi_m = jax.vmap(m_wrapper, in_axes=(0, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+                                         None, None)) \
+                (M.astype(int), R, Z_nonneg, Rp, zp, _R, _z, rho_real, rho_img, Mx_real, My_real, Mx_img, My_img, R0, Jmap, W2D,
+                 Mxy_real, Mxy_img)
 
     phi_real = jnp.zeros((len(M), len(R), len(Z_nonneg)))
     phi_img = jnp.zeros((len(M), len(R), len(Z_nonneg)))
@@ -326,15 +339,19 @@ def get_phi_m(rho_fn, params, NR, NZ, Rmin, Rmax, Zmin, Zmax, Mmax, Nphi, N_int)
     phi_My_real = jnp.zeros((len(M), len(R), len(Z_nonneg)))
     phi_Mx_img = jnp.zeros((len(M), len(R), len(Z_nonneg)))
     phi_My_img = jnp.zeros((len(M), len(R), len(Z_nonneg)))
+    phi_Mxy_real = jnp.zeros((len(M), len(R), len(Z_nonneg)))
+    phi_Mxy_img = jnp.zeros((len(M), len(R), len(Z_nonneg)))
     for m in M.astype(int):
         phi_real = phi_real.at[m].set(phi_m[m].real)
-        M_x, M_y = jax_precompute_splines((_R, _z), phi_m[m].real)
+        M_x, M_y, M_xy = jax_precompute_splines((_R, _z), phi_m[m].real)
         phi_Mx_real = phi_Mx_real.at[m].set(M_x)
         phi_My_real = phi_My_real.at[m].set(M_y)
+        phi_Mxy_real = phi_Mxy_real.at[m].set(M_xy)
         phi_img = phi_img.at[m].set(phi_m[m].imag)
-        M_x, M_y = jax_precompute_splines((_R, _z), phi_m[m].imag)
+        M_x, M_y, M_xy = jax_precompute_splines((_R, _z), phi_m[m].imag)
         phi_Mx_img = phi_Mx_img.at[m].set(M_x)
         phi_My_img = phi_My_img.at[m].set(M_y)
+        phi_Mxy_img = phi_Mxy_img.at[m].set(M_xy)
 
     Phi_m_grid = {
         'Rgrid': _R,
@@ -347,6 +364,8 @@ def get_phi_m(rho_fn, params, NR, NZ, Rmin, Rmax, Zmin, Zmax, Mmax, Nphi, N_int)
         'My_real': phi_My_real,
         'Mx_img': phi_Mx_img,
         'My_img': phi_My_img,
+        'Mxy_real': phi_Mxy_real,
+        'Mxy_img': phi_Mxy_img,
     }
 
     return Phi_m_grid
@@ -369,8 +388,10 @@ def evaluate_phi(x, y, z, dict_phi_m):
         _R, _z = _Rz_rescale_forward(R, jnp.abs(z), R0)
         pts = jnp.column_stack((_R.ravel(), _z.ravel()))
 
-        real_part = cubic_spline_evaluate(pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']), real_values, M_x_real, M_y_real, fill_value=0.0).reshape(shape)
-        imag_part = cubic_spline_evaluate(pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']), imag_values, M_x_imag, M_y_imag, fill_value=0.0).reshape(shape)
+        real_part = cubic_spline_evaluate(pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']), real_values, M_x_real, M_y_real,
+                                          dict_phi_m['Mxy_real'][m], fill_value=0.0).reshape(shape)
+        imag_part = cubic_spline_evaluate(pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']), imag_values, M_x_imag, M_y_imag,
+                                          dict_phi_m['Mxy_img'][m], fill_value=0.0).reshape(shape)
 
         phi_m = real_part + 1j * imag_part
 
@@ -402,8 +423,10 @@ def evaluate_phi_axisymmetric(x, y, z, dict_phi_m):
     _R, _z = _Rz_rescale_forward(R, jnp.abs(z), R0)
     pts = jnp.column_stack((_R.ravel(), _z.ravel()))
 
-    real_part = cubic_spline_evaluate(pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']), real_values, M_x_real, M_y_real, fill_value=0.0).reshape(shape)
-    imag_part = cubic_spline_evaluate(pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']), imag_values, M_x_imag, M_y_imag, fill_value=0.0).reshape(shape)
+    real_part = cubic_spline_evaluate(pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']), real_values, M_x_real, M_y_real,
+                                      dict_phi_m['Mxy_real'][m], fill_value=0.0).reshape(shape)
+    imag_part = cubic_spline_evaluate(pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']), imag_values, M_x_imag, M_y_imag,
+                                      dict_phi_m['Mxy_img'][m], fill_value=0.0).reshape(shape)
 
     phi_m = real_part + 1j * imag_part
 
@@ -443,10 +466,10 @@ def _evaluate_phi_and_scaled_derivs(x, y, z, dict_phi_m):
 
         real_part, dreal_dRsc, dreal_dzsc = cubic_spline_evaluate_with_derivs(
             pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']),
-            real_values, M_x_real, M_y_real, fill_value=0.0)
+            real_values, M_x_real, M_y_real, dict_phi_m['Mxy_real'][m], fill_value=0.0)
         imag_part, dimag_dRsc, dimag_dzsc = cubic_spline_evaluate_with_derivs(
             pts, (dict_phi_m['Rgrid'], dict_phi_m['Zgrid']),
-            imag_values, M_x_imag, M_y_imag, fill_value=0.0)
+            imag_values, M_x_imag, M_y_imag, dict_phi_m['Mxy_img'][m], fill_value=0.0)
 
         real_part = real_part.reshape(shape)
         imag_part = imag_part.reshape(shape)
@@ -534,3 +557,16 @@ def get_density(x, y, z, params):
 
     # Poisson equation → ρ = Laplacian / (4πG)
     return laplacian / (4*jnp.pi*G)
+
+
+def add_cross_derivatives(dict_phi_m):
+    """Fork helper (2026-12-21): add the cross tables 'Mxy_real'/'Mxy_img' to a potential dict built before the
+    C^2 spline fix (e.g. loaded from disk), computed from its own Rgrid, Zgrid, My_real, My_img. The evaluation
+    functions require these keys. Returns a new dict; the input is unchanged."""
+    from .CubicSpline import jax_compute_second_derivatives
+    d = dict(dict_phi_m)
+    xs = d['Rgrid']
+    col = jax.vmap(lambda f: jax_compute_second_derivatives(xs, f), in_axes=1, out_axes=1)   # along x, each column
+    d['Mxy_real'] = jax.vmap(col)(jnp.asarray(d['My_real']))
+    d['Mxy_img'] = jax.vmap(col)(jnp.asarray(d['My_img']))
+    return d

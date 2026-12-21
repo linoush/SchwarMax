@@ -90,9 +90,10 @@ def get_phi_m_exact(M, S, P, Q, NR, NZ, Rmin, Rmax, Zmin, Zmax, Mmax, Nphi):
     # spline coefficients for ALL harmonics at once (vmap over m); was a sequential python loop before.
     pr = phi_m.real; pi = phi_m.imag                            # (NM, NR, NZ+1)
     _spl = jax.vmap(lambda g: jax_precompute_splines((_R, _z), g))
-    Mxr, Myr = _spl(pr); Mxi, Myi = _spl(pi)
+    Mxr, Myr, Mxyr = _spl(pr); Mxi, Myi, Mxyi = _spl(pi)
     return {'Rgrid': _R, 'Zgrid': _z, 'R0': jnp.array([R0]), 'm': Marr,
-            'Phi_m_real': pr, 'Phi_m_img': pi, 'Mx_real': Mxr, 'My_real': Myr, 'Mx_img': Mxi, 'My_img': Myi}
+            'Phi_m_real': pr, 'Phi_m_img': pi, 'Mx_real': Mxr, 'My_real': Myr, 'Mx_img': Mxi, 'My_img': Myi,
+            'Mxy_real': Mxyr, 'Mxy_img': Mxyi}
 
 # ---------------- wrapper: build the MGE model via the UNCHANGED build_model ----------------
 def build_model_mge(build_model, NFW_potential, mge2d, params, dict_data, **bm_kwargs):

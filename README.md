@@ -56,6 +56,18 @@ This fork of [Hanyuan0908/SchwarMax](https://github.com/Hanyuan0908/SchwarMax) a
   reached T_total within N_max steps (N_max becomes a cap). Without it, as upstream, all N_max
   steps are taken whatever time they reach. The batch-level vmaps keep upstream's positional
   signatures and take the two as keywords (`tests/test_integrator_options.py`).
+- **C² spline (2026-12-21, on by default).** Upstream's "separable bicubic" interpolation
+  (`CubicSpline.py`) interpolated the y-curvature table `M_y` linearly in x between grid columns,
+  so the interpolant was continuous but its gradient (the force) jumped at every grid line (for the
+  Milky Way potentials: ~1e-4–1e-3 of a_z across z nodes). `jax_precompute_splines` now returns
+  `(M_x, M_y, M_xy)`, with `M_xy` the x-curvature of `M_y`, and the evaluators take `M_xy` after
+  `M_y` and interpolate `M_y` with the cubic formula: the tensor-product spline, C² in each
+  variable. The potential dicts carry `'Mxy_real'`, `'Mxy_img'` (`add_cross_derivatives` adds them to
+  an old dict); `M_xy=None` gives the upstream interpolation. The y-derivative is also formed from
+  differences of tabulated values (no cancellation of two interpolated rows). The v1 example uses
+  analytic potentials and is unaffected (`tests/test_spline_c2.py`). In float32, build the tables
+  from values already rounded to float32, or the rounding of the values (~ulp(|Φ|)) brings the
+  jumps back.
 - **Tests** in `tests/` (`python -m pytest`; CPU by default). `-m "not slow"` runs in seconds; the
   slow tests build 500-orbit libraries and compare the v1 example likelihood with values recorded
   on the unmodified upstream commit `12671cf`.
