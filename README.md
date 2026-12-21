@@ -42,6 +42,13 @@ This fork of [Hanyuan0908/SchwarMax](https://github.com/Hanyuan0908/SchwarMax) a
   It may be traced inside `jit`, so a new library needs no recompilation.
 - **Comments.** Two comments described the v1 rotation convention (clockwise seeding, −Ω_bar) as
   the v2 one; v2 (`build_model_acc*`, `get_w0_new_improved`) seeds anticlockwise with +Ω_bar.
+- **`density_func_axi` (2026-12-21).** `jeans.get_jeans_moments_improved`, `get_w0_new_improved`
+  and `build_model_acc` take an optional m = 0 tracer density. Upstream's improved solver takes
+  the radial pressure gradient along φ = 0 (the bar's long axis) but divides by ν at the star, so
+  with a barred tracer v_φ is biased away from the long axis (for the Milky Way bar it drops to 0
+  across the bar at R ≈ 1.5 kpc). Given `density_func_axi`, every ν in the solver uses it: the
+  axisymmetric Jeans solution in the m = 0 potential. `None` (default) is upstream exactly
+  (`tests/test_jeans_axi.py`; the slow regression tests are unchanged).
 - **Tests** in `tests/` (`python -m pytest`; CPU by default). `-m "not slow"` runs in seconds; the
   slow tests build 500-orbit libraries and compare the v1 example likelihood with values recorded
   on the unmodified upstream commit `12671cf`.

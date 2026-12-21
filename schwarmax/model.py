@@ -923,8 +923,12 @@ def build_model_acc(density_func, potential_func, acceleration_func, potential_f
                 Rzphi_n_tot=360, Rzphi_n_grid = jnp.array([10,6,6]), Rzphi_lim_grid = jnp.array([[0,10.],[-3,3],[-jnp.pi, jnp.pi]]),
                 xy_lim_grid = jnp.array([[-10.,10.],[-3.,3.]]), xy_n_grid = jnp.array([60,40]),
                 nnls_maxiter=200, regularization = 1.0, library_seed=0,
+                density_func_axi=None,
                 ):
     """build_model_acc: variant of build_model() taking an explicit `acceleration_func`.
+
+    density_func_axi: optional m = 0 tracer density for the Jeans seeding (fork addition,
+        2026-12-21); see jeans.get_jeans_moments_improved.  None keeps the original seeding.
 
     acceleration_func(x, y, z, params_baryon, params_halo) -> acceleration
         Required.  Same call signature as potential_func.  Used directly instead of
@@ -986,7 +990,7 @@ def build_model_acc(density_func, potential_func, acceleration_func, potential_f
     # the bar co-rotates with the stars.  (The v1 path, build_model, uses the clockwise/-Omega_bar mirror.)
     w0_new = get_w0_new_improved(w0, key1, key2, key3, n_particles,
                                  params_baryon, params_halo_pot, potential_func_axi, density_func,
-                                 z_int_max=jeans_z_int_max)
+                                 z_int_max=jeans_z_int_max, density_func_axi=density_func_axi)
 
     #======================================== Calculate orbital timescale =====================================================
     _R = jnp.sqrt(w0_new[:,0]**2 + w0_new[:,1]**2)

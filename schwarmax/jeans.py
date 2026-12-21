@@ -122,10 +122,10 @@ def get_w0_new(w0, key1, key2, key3, n_particles,
 # ============================================================================
 
 @partial(jax.jit, static_argnames=('potential_func', 'density_func', 'anisotropy_b',
-                                   'z_int_max', 'n_int'))
+                                   'z_int_max', 'n_int', 'density_func_axi'))
 def get_jeans_moments_improved(x_star, y_star, z_star, params_baryon, params_halo,
                                potential_func, density_func, anisotropy_b=1.0,
-                               z_int_max=5.0, n_int=32):
+                               z_int_max=5.0, n_int=32, density_func_axi=None):
     """(v_mean_phi, sigma_R, sigma_z, sigma_phi) for a star at (R, z).
 
     density_func(x, y, z, params_baryon) -> nu        (clipped to >= 0 here)
@@ -134,6 +134,15 @@ def get_jeans_moments_improved(x_star, y_star, z_star, params_baryon, params_hal
     z_int_max : upper limit of the vertical integral [kpc].  Keep well inside the
                 spline's reliable region (5 kpc for CylindricalSpline).
     n_int     : number of Gauss-Legendre nodes in the vertical quadrature.
+    density_func_axi : optional, same signature as density_func: the azimuthally averaged
+                (m = 0) tracer density.  [Fork addition, 2026-12-21.]  If given, it is used
+                for EVERY nu below (the local vertical integral, nu at the star, and the
+                radial pressure gradient), so the moments are the axisymmetric Jeans
+                solution in the m = 0 potential at the star's (R, z).  If None (default),
+                density_func is used as before: with a barred density, the radial term then
+                takes the pressure along phi = 0 (the bar's long axis, through
+                vertical_pressure(r_in) at (r_in, 0)) but divides by nu at the star, which
+                is inconsistent away from the long axis and biases v_phi there.
 
     Quadrature: Gauss-Legendre, NOT the trapezoid rule.  The integrand
     nu * dPhi/dz is smooth (a sum of Gaussians times a smooth force), so GL
@@ -162,8 +171,10 @@ def get_jeans_moments_improved(x_star, y_star, z_star, params_baryon, params_hal
         pts = half * t_gl + 0.5 * (a + b)
         return half * jnp.dot(w_gl, jax.vmap(f)(pts))
 
+    _nu_func = density_func if density_func_axi is None else density_func_axi
+
     def nu(x, y, z):
-        return jnp.maximum(density_func(x, y, z, params_baryon), 0.0)
+        return jnp.maximum(_nu_func(x, y, z, params_baryon), 0.0)
 
     def dPhi_dz(x, y, z):
         return jax.grad(lambda zz: potential_func(x, y, zz,
@@ -213,14 +224,14 @@ def get_jeans_moments_improved(x_star, y_star, z_star, params_baryon, params_hal
 
 get_jeans_moments_improved_vmap = jax.vmap(
     get_jeans_moments_improved,
-    in_axes=(0, 0, 0, None, None, None, None, None, None, None))
+    in_axes=(0, 0, 0, None, None, None, None, None, None, None, None))
 
 
 @partial(jax.jit, static_argnames=('potential_func_axi', 'density_func', 'n_particles',
-                                   'z_int_max', 'anisotropy_b'))
+                                   'z_int_max', 'anisotropy_b', 'density_func_axi'))
 def get_w0_new_improved(w0, key1, key2, key3, n_particles,
                         params_baryon, params_halo, potential_func_axi, density_func,
-                        z_int_max=5.0, anisotropy_b=1.0):
+                        z_int_max=5.0, anisotropy_b=1.0, density_func_axi=None):
     """Initial conditions from the improved Jeans solver.
 
     Pass the FULL potential here: the m=0 (axisymmetric) average needed by the Jeans
@@ -232,6 +243,9 @@ def get_w0_new_improved(w0, key1, key2, key3, n_particles,
     projection is identical, but running both through the rotating-frame integration gave
     measurably different fits (every chi2 channel worse by 15-54%), so the mirror symmetry
     does not survive the integration.  Do not "simplify" this back.
+
+    density_func_axi: optional m = 0 tracer density for the Jeans moments; see
+    get_jeans_moments_improved.  None (default) keeps the original behaviour.
     """
     # potential_func_axi MUST already be the m=0 (axisymmetric) potential: the Jeans
     # equations sample along phi = 0, which for a bar is the long axis rather than the
@@ -241,7 +255,7 @@ def get_w0_new_improved(w0, key1, key2, key3, n_particles,
     # here instead cost a 3x slowdown for an identical answer (agrees to 0.017 km/s).
     v_rot, sig_R, sig_z, sig_phi = get_jeans_moments_improved_vmap(
         w0[:, 0], w0[:, 1], w0[:, 2], params_baryon, params_halo,
-        potential_func_axi, density_func, anisotropy_b, z_int_max, 1000)
+        potential_func_axi, density_func, anisotropy_b, z_int_max, 1000, density_func_axi)
 
     n = w0.shape[0]
     vR   = jax.random.normal(key1, (n,)) * sig_R
