@@ -34,7 +34,8 @@ def _compute_EJ(y, pot_fn, Omega):
     Lz = x * vy - y_pos * vx
     return E_kin + E_pot - Omega * Lz
 
-@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'chunk_size', 'num_Vbin', 'num_segments_Rzphi'))
+@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'chunk_size', 'num_Vbin', 'num_segments_Rzphi',
+                                   'stop_at_T_total'))
 def integrate_adaptive_barred_chunked(
     w0, acc_fn, pot_fn, N_max, T_total,
     dt_init=0.010, Omega=0.0,
@@ -49,8 +50,18 @@ def integrate_adaptive_barred_chunked(
     v0=jnp.zeros(1028), s=jnp.ones(1028) * 5.0,
     rotation_matrix=jnp.eye(3),
     chunk_size=500,
+    ej_tol=0.1,
+    stop_at_T_total=False,
 ):
     """Adaptive BS2(3) integrator with chunked binning.
+
+    Fork additions (2026-12-21; the defaults are upstream exactly):
+    ej_tol          : the orbit is valid only if |E_J(end)/E_J(0) - 1| < ej_tol (upstream: 0.1).
+    stop_at_T_total : static bool. False (upstream): all N_max steps are taken, whatever time
+                      they reach, and the orbit is valid if it reached T_total / 10.  True: the
+                      step that would pass T_total is shortened to land on it, later steps are
+                      no-ops (no time weight), and the orbit is valid only if it reached T_total
+                      within N_max steps; N_max is then only a cap.
 
     Same physics as integrate_adaptive_barred, but instead of storing the full
     (N_max, 6) trajectory and binning at the end, it processes the orbit in
@@ -89,6 +100,9 @@ def integrate_adaptive_barred_chunked(
     # ── Inner scan: one RK step ──
     def rk_step(carry, _):
         t, y, dt, k1 = carry
+        if stop_at_T_total:
+            done = t >= T_total * (1.0 - 1e-6)
+            dt = jnp.minimum(dt, jnp.maximum(T_total - t, dt_min))   # land on T_total
 
         k2 = _deriv_barred(y + 0.5 * dt * k1, acc_fn, Omega)
         k3 = _deriv_barred(y + 0.75 * dt * k2, acc_fn, Omega)
@@ -99,6 +113,8 @@ def integrate_adaptive_barred_chunked(
         scale = atol + rtol * jnp.maximum(jnp.fabs(y), jnp.fabs(y_new))
         err_norm = jnp.sqrt(jnp.mean((err_vec / scale)**2))
         accept = err_norm <= 1.0
+        if stop_at_T_total:
+            accept = accept & jnp.logical_not(done)
 
         y_out = jnp.where(accept, y_new, y)
         t_new = jnp.where(accept, t + dt, t)
@@ -207,7 +223,11 @@ def integrate_adaptive_barred_chunked(
     # ── Orbit-level validity ──
     EJ_final = _compute_EJ(y_final, pot_fn, Omega)
     delta_EJ = jnp.fabs(EJ_final / EJ_0 - 1.0)
-    valid = jnp.where((delta_EJ < 0.1) & (t_final > T_total / 10), 1.0, 0.0)
+    if stop_at_T_total:
+        reached = t_final >= T_total * (1.0 - 1e-6)
+    else:
+        reached = t_final > T_total / 10
+    valid = jnp.where((delta_EJ < ej_tol) & reached, 1.0, 0.0)
 
     # ── Normalize bin-occupancy quantities by T_integrated ──
     # We deliberately keep the GH moments un-normalised by sw0 (Agama "option b"):
@@ -248,10 +268,11 @@ _integrate_adaptive_chunked_vmap = jax.vmap(integrate_adaptive_barred_chunked,
                             None, None,
                             None, None, None,
                             None, None, None,
-                            None))
+                            None, None, None))
 
 
-@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'chunk_size', 'num_Vbin', 'num_segments_Rzphi'))
+@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'chunk_size', 'num_Vbin', 'num_segments_Rzphi',
+                                   'stop_at_T_total'))
 def integrate_adaptive_batch_chunked(w0, acc_fn, pot_fn, N_max, T_total,
                              dt_init=0.010, Omega=0.0,
                              atol=1e-8, rtol=1e-6,
@@ -264,8 +285,9 @@ def integrate_adaptive_batch_chunked(w0, acc_fn, pot_fn, N_max, T_total,
                              num_segments_Rzphi=360,
                              v0=jnp.zeros(1028), s=jnp.ones(1028) * 5.0,
                              rotation_matrix=jnp.eye(3),
-                             chunk_size=500):
-    """Batch adaptive integration with chunked binning, analogous to integrate_adaptive_batch."""
+                             chunk_size=500, ej_tol=0.1, stop_at_T_total=False):
+    """Batch adaptive integration with chunked binning, analogous to integrate_adaptive_batch.
+    ej_tol, stop_at_T_total: see integrate_adaptive_barred_chunked (fork additions; defaults = upstream)."""
 
     Rzphi_bin_counts, surface_density, h0, h1, h2, h3, h4, valid, n_accepted, T_integrated = _integrate_adaptive_chunked_vmap(
         w0, acc_fn, pot_fn, N_max, T_total,
@@ -274,7 +296,7 @@ def integrate_adaptive_batch_chunked(w0, acc_fn, pot_fn, N_max, T_total,
         Rzphi_minmax, XY_minmax,
         nRzphi, nXY, num_segments_Rzphi,
         v0, s, rotation_matrix,
-        chunk_size)
+        chunk_size, ej_tol, stop_at_T_total)
 
     A_Rzphi = Rzphi_bin_counts.T
     A_xy = surface_density.T
@@ -300,7 +322,7 @@ def integrate_adaptive_batch_chunked(w0, acc_fn, pot_fn, N_max, T_total,
     return Rzphi_bin_counts_out, surface_density_out, h0_out, h1_out, h2_out, h3_out, h4_out, valid.sum()
 
 
-_integrate_adaptive_batch_chunked_vmap = jax.vmap(integrate_adaptive_batch_chunked,
+_integrate_adaptive_batch_chunked_vmap_full = jax.vmap(integrate_adaptive_batch_chunked,
                     in_axes=(
                             0, None, None, None, 0,
                             0, None,
@@ -310,13 +332,14 @@ _integrate_adaptive_batch_chunked_vmap = jax.vmap(integrate_adaptive_batch_chunk
                             None, None,
                             None, None, None,
                             None, None, None,
-                            None))
+                            None, None, None))
 
 
 
 # ===========================================================================================================
 
-@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'num_Vbin', 'num_segments_Rzphi'))
+@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'num_Vbin', 'num_segments_Rzphi',
+                                   'stop_at_T_total'))
 def integrate_adaptive_barred_withtraj(
     w0, acc_fn, pot_fn, N_max, T_total,
     dt_init=0.010, Omega=0.0,
@@ -330,8 +353,13 @@ def integrate_adaptive_barred_withtraj(
     num_segments_Rzphi=360,
     v0=jnp.zeros(1028), s=jnp.ones(1028) * 5.0,
     rotation_matrix=jnp.eye(3),
+    ej_tol=0.1,
+    stop_at_T_total=False,
 ):
     """Bogacki-Shampine RK2(3) integrator with embedded error control.
+
+    ej_tol, stop_at_T_total: fork additions (2026-12-21), as in integrate_adaptive_barred_chunked;
+    the defaults are upstream exactly.
 
     Uses 3 acc_fn calls per step (FSAL). No pot_fn calls during integration.
     Step size controlled by local truncation error, not energy conservation.
@@ -378,6 +406,9 @@ def integrate_adaptive_barred_withtraj(
 
     def scan_body(carry, _):
         t, y, dt, k1 = carry
+        if stop_at_T_total:
+            done = t >= T_total * (1.0 - 1e-6)
+            dt = jnp.minimum(dt, jnp.maximum(T_total - t, dt_min))   # land on T_total
 
         # No early stopping — all N_max iterations do useful work.
         # Orbits past T_total keep integrating; extra points improve
@@ -400,6 +431,8 @@ def integrate_adaptive_barred_withtraj(
 
         # Accept if err_norm <= 1
         accept = err_norm <= 1.0
+        if stop_at_T_total:
+            accept = accept & jnp.logical_not(done)
 
         # Update state
         y_out = jnp.where(accept, y_new, y)
@@ -433,7 +466,11 @@ def integrate_adaptive_barred_withtraj(
     # Orbit-level validity: check total E_J drift (same threshold as leapfrog)
     EJ_final = _compute_EJ(y_final, pot_fn, Omega)
     delta_EJ = jnp.fabs(EJ_final / EJ_0 - 1.0)
-    valid = jnp.where((delta_EJ < 0.1) & (t_final > T_total / 10), 1.0, 0.0)#
+    if stop_at_T_total:
+        reached = t_final >= T_total * (1.0 - 1e-6)
+    else:
+        reached = t_final > T_total / 10
+    valid = jnp.where((delta_EJ < ej_tol) & reached, 1.0, 0.0)
 
     # ── Post-scan binning with dt-weighting ──
     # Rzphi binning (pre-rotation frame)
@@ -521,9 +558,11 @@ _integrate_adaptive_withtraj_vmap = jax.vmap(integrate_adaptive_barred_withtraj,
                             None, None, None,
                             None, None,
                             None, None, None,
-                            None, None, None))
+                            None, None, None,
+                            None, None))   # ej_tol, stop_at_T_total
 
-@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'num_Vbin', 'num_segments_Rzphi'))
+@partial(jax.jit, static_argnames=('acc_fn', 'pot_fn', 'N_max', 'num_Vbin', 'num_segments_Rzphi',
+                                   'stop_at_T_total'))
 def integrate_adaptive_withtraj_batch(w0, acc_fn, pot_fn, N_max, T_total,
                              dt_init=0.010, Omega=0.0,
                              atol=1e-8, rtol=1e-6,
@@ -535,8 +574,9 @@ def integrate_adaptive_withtraj_batch(w0, acc_fn, pot_fn, N_max, T_total,
                              nRzphi=jnp.array([10, 6, 6]), nXY=jnp.array([40, 30]),
                              num_segments_Rzphi=360,
                              v0=jnp.zeros(1028), s=jnp.ones(1028) * 5.0,
-                             rotation_matrix=jnp.eye(3)):
-    """Batch adaptive integration over multiple orbits, analogous to integrate_batch."""
+                             rotation_matrix=jnp.eye(3), ej_tol=0.1, stop_at_T_total=False):
+    """Batch adaptive integration over multiple orbits, analogous to integrate_batch.
+    ej_tol, stop_at_T_total: see integrate_adaptive_barred_chunked (fork additions; defaults = upstream)."""
 
     Rzphi_bin_counts, surface_density, h0, h1, h2, h3, h4, valid, _, _, y_traj, t_traj = _integrate_adaptive_withtraj_vmap(
         w0, acc_fn, pot_fn, N_max, T_total,
@@ -544,7 +584,7 @@ def integrate_adaptive_withtraj_batch(w0, acc_fn, pot_fn, N_max, T_total,
         num_Vbin, bin_mapping, num_per_bin,
         Rzphi_minmax, XY_minmax,
         nRzphi, nXY, num_segments_Rzphi,
-        v0, s, rotation_matrix)
+        v0, s, rotation_matrix, ej_tol, stop_at_T_total)
 
     # New (option-b) convention: h_k = sw_k / T_integrated, un-normalised; A_h0 exposed.
     A_Rzphi = Rzphi_bin_counts.T
@@ -570,7 +610,7 @@ def integrate_adaptive_withtraj_batch(w0, acc_fn, pot_fn, N_max, T_total,
     return Rzphi_bin_counts_out, surface_density_out, h0_out, h1_out, h2_out, h3_out, h4_out, valid.sum(), y_traj, t_traj
 
 
-_integrate_adaptive_withtraj_batch_vmap = jax.vmap(integrate_adaptive_withtraj_batch,
+_integrate_adaptive_withtraj_batch_vmap_full = jax.vmap(integrate_adaptive_withtraj_batch,
                     in_axes=(
                             0, None, None, None, 0,
                             0, None,
@@ -579,4 +619,15 @@ _integrate_adaptive_withtraj_batch_vmap = jax.vmap(integrate_adaptive_withtraj_b
                             None, None, None,
                             None, None,
                             None, None, None,
-                            None, None, None))
+                            None, None, None,
+                            None, None))
+
+
+# Fork (2026-12-21): the batch-level vmaps keep upstream's positional signatures (23 and 22 arguments); ej_tol and
+# stop_at_T_total are keyword-only here (a vmap's in_axes must match the number of positional arguments).
+def _integrate_adaptive_batch_chunked_vmap(*args, ej_tol=0.1, stop_at_T_total=False):
+    return _integrate_adaptive_batch_chunked_vmap_full(*args, ej_tol, stop_at_T_total)
+
+
+def _integrate_adaptive_withtraj_batch_vmap(*args, ej_tol=0.1, stop_at_T_total=False):
+    return _integrate_adaptive_withtraj_batch_vmap_full(*args, ej_tol, stop_at_T_total)
