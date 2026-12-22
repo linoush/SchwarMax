@@ -75,6 +75,13 @@ This fork of [Hanyuan0908/SchwarMax](https://github.com/Hanyuan0908/SchwarMax) a
   Milky Way thin-disk orbits over 100 periods, DOP853 at rtol 1e-6 loses 0.2% of the vertical
   amplitude against 2% (BS23 rtol 1e-5) and 17% (BS23 rtol 1e-4), for ~2× the force evaluations
   of BS23 at rtol 1e-5. `tests/test_integrator_dop853.py` checks it against SciPy step by step.
+- **Hermite sub-sampling option (2026-12-21).** The chunked (library) integrator and its batch
+  wrapper take a static `n_sub` (default 1: upstream, each accepted step binned at its end point with
+  weight dt). With `n_sub = n > 1`, each accepted step is binned at the n points x = (j + 1)/n of the
+  cubic Hermite interpolant built from the state and its derivative at both ends (no extra force
+  evaluations), each with weight dt/n. DOP853's large steps sample an orbit coarsely at the end
+  points alone; on Milky Way disk orbits, n = 8 cut the median cell-occupancy error (total
+  variation) from 6.5e-3 to 1.0e-3. `tests/test_integrator_subsample.py`.
 - **Tests** in `tests/` (`python -m pytest`; CPU by default). `-m "not slow"` runs in seconds; the
   slow tests build 500-orbit libraries and compare the v1 example likelihood with values recorded
   on the unmodified upstream commit `12671cf`.

@@ -69,7 +69,7 @@ def test_dop853_chunked_reaches_T_total():
     T = jnp.full(6, 3.0, dtype=jnp.float32)
     res = _integrate_adaptive_chunked_vmap(
         w0, acc, pot, 2000, T, T / 100, OMEGA, 1e-7, 1e-6, 1e-6, 0.3, *DUMMY, GRID[0], GRID[1], GRID[2], GRID[3],
-        GRID[4], jnp.zeros(1), jnp.ones(1), jnp.eye(3), 100, 0.01, True, "dop853")
+        GRID[4], jnp.zeros(1), jnp.ones(1), jnp.eye(3), 100, 0.01, True, "dop853", 1)
     valid, T_int = np.asarray(res[7]), np.asarray(res[9])
     assert np.all(valid == 1.0)
     np.testing.assert_allclose(T_int, 4 * 3.0, rtol=1e-4)         # T_acc counts the 4 symmetry copies
