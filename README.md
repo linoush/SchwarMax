@@ -82,6 +82,12 @@ This fork of [Hanyuan0908/SchwarMax](https://github.com/Hanyuan0908/SchwarMax) a
   evaluations), each with weight dt/n. DOP853's large steps sample an orbit coarsely at the end
   points alone; on Milky Way disk orbits, n = 8 cut the median cell-occupancy error (total
   variation) from 6.5e-3 to 1.0e-3. `tests/test_integrator_subsample.py`.
+- **Velocity-moment bins (2026-12-22).** `integrate_velocity_library` takes a static-shape `vel_grid`
+  (edges in R, |z| and azimuth modulo 180°, in the bar frame) and returns, besides the density
+  library, the time average of (1, v_R, v_φ, v_z, v_R², v_φ², v_z²) in each bin for each orbit, from
+  the same Hermite sub-samples. Velocities are inertial; v_z changes sign below the plane.
+  `integrate_adaptive_barred_chunked` takes the same `vel_grid` (default None: unchanged outputs).
+  `tests/test_velocity_grid.py`.
 - **Tests** in `tests/` (`python -m pytest`; CPU by default). `-m "not slow"` runs in seconds; the
   slow tests build 500-orbit libraries and compare the v1 example likelihood with values recorded
   on the unmodified upstream commit `12671cf`.

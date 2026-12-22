@@ -81,6 +81,29 @@ def _hermite_subsamples(y0, y1, f0, f1, dt, n_sub):
     return h00 * y0[None] + h10 * dt * f0[None] + h01 * y1[None] + h11 * dt * f1[None]
 
 
+def _velocity_moments(y_chunk, dt_chunk, vel_grid):
+    """Fork (2026-12-22): time-weighted velocity moments in bins of (R, |z|, phi mod pi), using the 4-fold symmetry by
+    folding (z -> -z with v_z -> -v_z; phi -> phi + pi). vel_grid = (R edges, |z| edges, phi edges in [0, pi]), any
+    spacing; bins are [lower, upper), points outside are dropped. Returns (n_bin, 7): sums of dt x (1, v_R, v_phi, v_z,
+    v_R^2, v_phi^2, v_z^2), inertial velocities in km/s, v_z > 0 away from the plane; n_bin = (i_R nz + i_z) nphi + i_phi."""
+    Re, ze, pe = vel_grid
+    nR, nz, npphi = Re.shape[0] - 1, ze.shape[0] - 1, pe.shape[0] - 1
+    x, y, z = y_chunk[:, 0], y_chunk[:, 1], y_chunk[:, 2]
+    v = y_chunk[:, 3:] * KPCGYR_TO_KMS
+    R = jnp.sqrt(x**2 + y**2)
+    Rs = jnp.where(R > 0, R, 1.0)
+    vR, vp = (x * v[:, 0] + y * v[:, 1]) / Rs, (x * v[:, 1] - y * v[:, 0]) / Rs
+    vz = jnp.where(z < 0, -v[:, 2], v[:, 2])
+    i = jnp.searchsorted(Re, R, side="right") - 1
+    j = jnp.searchsorted(ze, jnp.fabs(z), side="right") - 1
+    k = jnp.clip(jnp.searchsorted(pe, jnp.mod(jnp.arctan2(y, x), jnp.pi), side="right") - 1, 0, npphi - 1)
+    inside = (i >= 0) & (i < nR) & (j >= 0) & (j < nz)
+    n_bin = nR * nz * npphi
+    idx = jnp.where(inside, (i * nz + j) * npphi + k, n_bin)
+    q = jnp.stack([jnp.ones_like(vR), vR, vp, vz, vR**2, vp**2, vz**2], axis=-1)
+    return jax.ops.segment_sum(dt_chunk[:, None] * q, idx, num_segments=n_bin + 1)[:n_bin]
+
+
 def _dop853_factor(err_norm, ok, rejected_before):
     """SciPy's DOP853 step-size factor."""
     fac = jnp.where(err_norm == 0, 10.0, 0.9 * jnp.power(jnp.maximum(err_norm, 1e-30), -1.0 / 8.0))
@@ -108,6 +131,7 @@ def integrate_adaptive_barred_chunked(
     stop_at_T_total=False,
     method="bs23",
     n_sub=1,
+    vel_grid=None,
 ):
     """Adaptive BS2(3) integrator with chunked binning.
 
@@ -133,6 +157,10 @@ def integrate_adaptive_barred_chunked(
 
     Memory per orbit: O(chunk_size * 6 + num_Vbin + num_segments_Rzphi)
     instead of O(N_max * 6 + num_Vbin + num_segments_Rzphi).
+
+    vel_grid        : None (upstream) or the edges of velocity bins, see _velocity_moments (fork, 2026-12-22). If given,
+                      an 11th output is appended: (n_bin, 7) moments divided by the integrated time (zero for an
+                      invalid orbit); entry 0 is the orbit's time fraction in the bin.
 
     N_max must be divisible by chunk_size.
     """
@@ -267,7 +295,7 @@ def integrate_adaptive_barred_chunked(
 
     # ── Outer scan: process one chunk per iteration ──
     def chunk_body(carry, _):
-        t, y, dt, k1, rej, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc = carry
+        t, y, dt, k1, rej, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc, vel_acc = carry
 
         # Inner scan: chunk_size RK steps
         (t_new, y_new, dt_new, k1_new, rej_new), (y_chunk, dt_chunk) = jax.lax.scan(
@@ -280,9 +308,11 @@ def integrate_adaptive_barred_chunked(
         # Bin the chunk
         Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc = \
             bin_chunk(y_chunk, dt_chunk, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc)
+        if vel_grid is not None:
+            vel_acc = vel_acc + _velocity_moments(y_chunk, dt_chunk, vel_grid)
 
         return (t_new, y_new, dt_new, k1_new, rej_new, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc,
-                T_acc), None
+                T_acc, vel_acc), None
 
     # Initialize accumulators
     init_carry = (
@@ -295,9 +325,10 @@ def integrate_adaptive_barred_chunked(
         jnp.zeros(num_Vbin),            # sw3_acc
         jnp.zeros(num_Vbin),            # sw4_acc
         0.0,                            # T_acc
+        None if vel_grid is None else jnp.zeros((int(np.prod([e.shape[0] - 1 for e in vel_grid])), 7)),  # vel_acc
     )
 
-    (t_final, y_final, _, _, _, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc), _ = \
+    (t_final, y_final, _, _, _, Rzphi_acc, counts_acc, sw0_acc, sw1_acc, sw2_acc, sw3_acc, sw4_acc, T_acc, vel_acc), _ = \
         jax.lax.scan(chunk_body, init_carry, xs=None, length=n_chunks)
 
     # ── Orbit-level validity ──
@@ -335,7 +366,11 @@ def integrate_adaptive_barred_chunked(
     h3 = jnp.where(valid > 0.5, h3, jnp.zeros_like(h3))
     h4 = jnp.where(valid > 0.5, h4, jnp.zeros_like(h4))
 
-    return Rzphi_bin_counts, surface_density, h0, h1, h2, h3, h4, valid, n_accepted, T_integrated
+    out = (Rzphi_bin_counts, surface_density, h0, h1, h2, h3, h4, valid, n_accepted, T_integrated)
+    if vel_grid is None:
+        return out
+    # T_acc counts the 4 symmetry copies; the folded velocity bins count each point once
+    return out + (jnp.where(valid > 0.5, vel_acc / (0.25 * T_acc + EPSILON), jnp.zeros_like(vel_acc)),)
 
 
 _integrate_adaptive_chunked_vmap = jax.vmap(integrate_adaptive_barred_chunked,
@@ -710,6 +745,21 @@ _integrate_adaptive_withtraj_batch_vmap_full = jax.vmap(integrate_adaptive_witht
                             None, None, None,
                             None, None, None,
                             None, None, None))
+
+
+def integrate_velocity_library(w0, acc_fn, pot_fn, N_max, T_total, *args, vel_grid, ej_tol=0.1, stop_at_T_total=False,
+                               method="bs23", n_sub=1):
+    """Fork (2026-12-22): like _integrate_adaptive_batch_chunked_vmap (same positional arguments; w0 (n_orb, n_real, 6)),
+    plus velocity bins. Returns (its 8 outputs, V) with V (n_orb, n_bin, 7): the moments of _velocity_moments averaged over
+    the valid copies with the same weights, 1 / (n_valid + 0.1), as the other library entries."""
+    n_orb, n_real = w0.shape[:2]
+    dt_init = args[0]
+    r = jax.vmap(lambda w, T, dt: integrate_adaptive_barred_chunked(
+        w, acc_fn, pot_fn, N_max, T, dt, *args[1:], ej_tol=ej_tol, stop_at_T_total=stop_at_T_total, method=method,
+        n_sub=n_sub, vel_grid=vel_grid))(w0.reshape(-1, 6), T_total.reshape(-1), dt_init.reshape(-1))
+    nv = r[7].reshape(n_orb, n_real).sum(1)
+    mean = lambda a: a.reshape((n_orb, n_real) + a.shape[1:]).sum(1) / (nv + 0.1).reshape((n_orb,) + (1,) * (a.ndim - 1))
+    return tuple(mean(a) for a in r[:7]) + (nv,), mean(r[10])
 
 
 # Fork (2026-12-21): the batch-level vmaps keep upstream's positional signatures (23 and 22 arguments); ej_tol and
